@@ -9,7 +9,7 @@ ve sonuçları siteye verir. Eşleştirme ve içe aktarma sitedeki ML Matcher il
 - APK her `main` güncellemesinde GitHub Actions ile derlenir:
   https://github.com/dakarmamorten-art/kargo-tarayici/releases/download/apk/KargoDagitim.apk
 
-Site tarafındaki JS köprüsü: `window.KargoOCRNative.pickImages()`, `.camera()`, `.cancel()`;
+Site tarafındaki JS köprüsü: `window.KargoOCRNative.pickImages()`, `.camera()`, `.cancel()`, `.saveFile(ad, mime, içerik)`;
 sonuçlar `window.KargoOCR_onStart(n)`, `KargoOCR_onResult(json, i, n)`, `KargoOCR_onDone(n)` ile gelir.
 
 Modeller: PaddleOCR (Apache-2.0), RapidOCR ONNX dönüşümü.

@@ -60,6 +60,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // Siteden dosya kaydetme (rehber yedeği vb.)
+    private var pendingSave: String? = null
+    private val saveDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val data = pendingSave; pendingSave = null
+        if (uri != null && data != null) {
+            try {
+                contentResolver.openOutputStream(uri)!!.use { it.write(data.toByteArray(Charsets.UTF_8)) }
+                Toast.makeText(this, "Kaydedildi", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) { Toast.makeText(this, "Kaydedilemedi: ${e.message}", Toast.LENGTH_LONG).show() }
+        }
+    }
+
     // Sitedeki <input type=file> alanları (SQLite, corrections, rehber yükleme) için
     private val fileChooser = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         fileCallback?.onReceiveValue(uris?.toTypedArray() ?: arrayOf()); fileCallback = null
@@ -102,6 +114,9 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface fun pickImages() { runOnUiThread { cancelled = false; pickImages.launch("image/*") } }
         @JavascriptInterface fun camera() { runOnUiThread { cancelled = false; cameraCount = 0; launchCamera() } }
         @JavascriptInterface fun cancel() { cancelled = true }
+        @JavascriptInterface fun saveFile(name: String, mime: String, content: String) {
+            runOnUiThread { pendingSave = content; saveDoc.launch(name) }
+        }
     }
 
     private fun launchCamera() {

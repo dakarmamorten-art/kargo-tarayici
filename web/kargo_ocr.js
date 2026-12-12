@@ -235,9 +235,10 @@ function renderPanel(){
   const box=document.getElementById('ocr-panel-body');if(!box)return;
   const nat=!!window.KargoOCRNative;
   const cnt={yesil:0,sari:0,kirmizi:0};ROWS.forEach(r=>cnt[r.durum]=(cnt[r.durum]||0)+1);
-  const reh=REH?REH.D.length.toLocaleString('tr-TR')+' kişi':'yüklenmedi';
+  const be=bugunEklenen();
+  const reh=REH?REH.D.length.toLocaleString('tr-TR')+' kişi'+(be?' (bugün +'+be+')':''):'yüklenmedi';
   let h=`<div class="ocr-top">
-    <div class="ocr-info">Rehber: <b>${reh}</b> <a href="#" onclick="kargoOcrRehberYukle();return false">${REH?'yenile':'yükle'}</a></div>
+    <div class="ocr-info">Rehber: <b>${reh}</b> <a href="#" onclick="kargoOcrRehberYukle();return false">${REH?'yenile':'yükle'}</a>${REH?' <a href="#" onclick="kargoOcrRehberIndir();return false">indir</a>':''}</div>
     ${nat?'':'<div class="ocr-warn">Tarama sadece <b>Kargo Dağıtım</b> Android uygulamasında çalışır.</div>'}
     <div class="ocr-btns">
       <button class="ocr-b" ${nat?'':'disabled'} onclick="kargoOcrGaleri()">🖼️ Galeriden seç</button>
@@ -297,10 +298,46 @@ window.KargoOCR_onResult=function(json,i,n){
 };
 window.KargoOCR_onDone=function(){scanState.on=false;saveRows();renderPanel();};
 
+
+/* ---------- rehberi günün kargolarıyla otomatik güncelle ---------- */
+function bugun(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+async function rehbereEkle(rows){
+  await loadRehber(); if(!REH)return{yeni:0,guncel:0};
+  const D=REH.D.slice(); let yeni=0,guncel=0; const gun=bugun();
+  const idx=new Map(); D.forEach((d,i)=>{const p=String(d[1]||'').replace(/\D/g,'').slice(-10);if(p.length===10){const k=p+'|'+norm(d[0]);if(!idx.has(k))idx.set(k,i);}});
+  rows.forEach(r=>{
+    if(r.rehbereIslendi)return;
+    const tel=String(r.tel||'').replace(/\D/g,'').slice(-10);
+    const isim=String(r.isim||'').trim();
+    if(tel.length!==10||!/^5/.test(tel)||!isim||!plausible(norm(isim)))return; // sadece cep telefonu + düzgün isim
+    const k=tel+'|'+norm(isim);
+    if(idx.has(k)){ // zaten var: kargo sayısını ve son tarihi güncelle, adres boşsa doldur
+      const d=D[idx.get(k)]=D[idx.get(k)].slice();
+      if(d[4]!==gun){d[3]=(Number(d[3])||0)+1;d[4]=gun;guncel++;}
+      if(!d[2]&&r.adres)d[2]=r.adres;
+    }else{
+      D.push([titleTr(isim),'0'+tel,r.adres||'',1,gun]); idx.set(k,D.length-1); yeni++;
+    }
+    r.rehbereIslendi=true;
+  });
+  if(yeni||guncel){await idbSet('rehber',D);buildRehber(D);
+    try{const g=JSON.parse(localStorage.getItem('kargo_ocr_rehber_log')||'{}');g[gun]=(g[gun]||0)+yeni;localStorage.setItem('kargo_ocr_rehber_log',JSON.stringify(g));}catch(e){}}
+  saveRows();
+  return{yeni,guncel};
+}
+function bugunEklenen(){try{return(JSON.parse(localStorage.getItem('kargo_ocr_rehber_log')||'{}')[bugun()])||0;}catch(e){return 0;}}
+window.kargoOcrRehberIndir=async function(){
+  await loadRehber(); if(!REH){showGenericAlert('Rehber yüklü değil.');return;}
+  const json=JSON.stringify(REH.D);
+  const ad='Musteri_Rehberi_'+bugun()+'.json';
+  if(window.KargoOCRNative&&typeof window.KargoOCRNative.saveFile==='function'){window.KargoOCRNative.saveFile(ad,'application/json',json);return;}
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([json],{type:'application/json'}));a.download=ad;document.body.appendChild(a);a.click();a.remove();
+};
 /* ---------- ML Matcher'a gönder ---------- */
 window.kargoOcrGonder=function(){
   const eksik=ROWS.filter(r=>r.durum==='kirmizi').length;
-  const go=()=>{
+  const go=async()=>{
+    let ek={yeni:0,guncel:0};try{ek=await rehbereEkle(ROWS);}catch(e){console.error(e);}
     const items=ROWS.map(r=>{
       let isim=r.isim||'İsimsiz';
       if(r.kapida)isim+=' [KAPIDA ÖDEMELİ]';
@@ -315,6 +352,7 @@ window.kargoOcrGonder=function(){
     kargoOcrKapat();
     try{setMod(0);}catch(e){}
     w.runMatcher();
+    if(ek.yeni||ek.guncel)setTimeout(()=>showGenericAlert('📒 Rehber güncellendi: '+ek.yeni+' yeni kişi eklendi'+(ek.guncel?', '+ek.guncel+' kişinin kargo sayısı arttı':'')+'. Toplam '+REH.D.length.toLocaleString('tr-TR')+' kişi.'),400);
   };
   if(eksik)showGenericConfirm(eksik+' satırda eksik bilgi var (kırmızı). Yine de eşleştirmeye gönderilsin mi?',go);else go();
 };
