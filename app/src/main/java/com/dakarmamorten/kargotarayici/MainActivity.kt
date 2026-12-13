@@ -43,36 +43,14 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var web: WebView
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var engine: OcrEngine? = null
     private var job: Job? = null
     @Volatile private var cancelled = false
 
     private var fileCallback: ValueCallback<Array<Uri>>? = null
-    private var cameraUri: Uri? = null
-    private var cameraCount = 0
-
-    // Galeriden çoklu seçim. Belge seçici kullanılıyor: Android'in fotoğraf seçicisindeki 100 adet sınırı yok.
-    private val pickImages = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNullOrEmpty()) js("KargoOCR_onDone", "0") else processUris(uris)
-    }
 
     // Claude için hazırla: seçilen fotoğrafları 1600 px'e küçültüp tek zip yapar
     private val pickForZip = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNullOrEmpty()) js("KargoOCR_onZipDone", "0", "0", "''") else makeZip(uris)
-    }
-
-    // Seri çekim: her fotoğraftan sonra kamera tekrar açılır, geri tuşuyla biter
-    private val takePicture = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val u = cameraUri
-        if (ok && u != null) {
-            cameraCount++
-            scope.launch {
-                processOne(u, "kamera_$cameraCount", cameraCount, 0)
-                launchCamera()
-            }
-        } else {
-            js("KargoOCR_onDone", cameraCount.toString())
-        }
     }
 
     // Siteden dosya kaydetme (rehber yedeği vb.)
@@ -126,77 +104,11 @@ class MainActivity : AppCompatActivity() {
 
     inner class Bridge {
         @JavascriptInterface fun version(): String = BuildConfigInfo.version(this@MainActivity)
-        @JavascriptInterface fun pickImages() { runOnUiThread { cancelled = false; pickImages.launch(arrayOf("image/*")) } }
-        @JavascriptInterface fun camera() { runOnUiThread { cancelled = false; cameraCount = 0; launchCamera() } }
         @JavascriptInterface fun cancel() { cancelled = true }
         @JavascriptInterface fun claudeZip() { runOnUiThread { cancelled = false; pickForZip.launch(arrayOf("image/*")) } }
         @JavascriptInterface fun saveFile(name: String, mime: String, content: String) {
             runOnUiThread { pendingSave = content; saveDoc.launch(name) }
         }
-    }
-
-    private fun launchCamera() {
-        if (cancelled) { js("KargoOCR_onDone", cameraCount.toString()); return }
-        val f = File(cacheDir, "kamera").apply { mkdirs() }.let { File(it, "etiket.jpg") }
-        val u = FileProvider.getUriForFile(this, "$packageName.files", f)
-        cameraUri = u
-        takePicture.launch(u)
-    }
-
-    private fun ensureEngine(): OcrEngine = engine ?: OcrEngine(applicationContext).also { engine = it }
-
-    private fun processUris(uris: List<Uri>) {
-        job?.cancel()
-        job = scope.launch {
-            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            js("KargoOCR_onStart", uris.size.toString())
-            for ((i, u) in uris.withIndex()) {
-                if (cancelled) break
-                processOne(u, u.lastPathSegment ?: "foto_$i", i + 1, uris.size)
-            }
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            js("KargoOCR_onDone", uris.size.toString())
-        }
-    }
-
-    private suspend fun processOne(u: Uri, name: String, idx: Int, total: Int) {
-        val json = withContext(Dispatchers.Default) {
-            try {
-                val eng = ensureEngine()
-                val t0 = System.currentTimeMillis()
-                val bmp = loadBitmap(u)
-                val (rot, lines) = eng.ocr(bmp)
-                bmp.recycle()
-                eng.toJson(name, rot, lines, System.currentTimeMillis() - t0)
-            } catch (e: Throwable) {
-                JSONObject().put("name", name).put("error", e.toString()).toString()
-            }
-        }
-        js("KargoOCR_onResult", JSONObject.quote(json), idx.toString(), total.toString())
-    }
-
-    /** Fotoğrafı EXIF yönüne göre düzeltip uzun kenarı en fazla 2000 px olacak şekilde yükler. */
-    private fun loadBitmap(u: Uri, side: Int = MAX_SIDE): Bitmap {
-        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        contentResolver.openInputStream(u)!!.use { BitmapFactory.decodeStream(it, null, o) }
-        var sample = 1
-        while (max(o.outWidth, o.outHeight) / (sample * 2) >= side) sample *= 2
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 }
-        var b = contentResolver.openInputStream(u)!!.use { BitmapFactory.decodeStream(it, null, opts) }!!
-        val s = side.toFloat() / max(b.width, b.height)
-        if (s < 1f) {
-            val sc = Bitmap.createScaledBitmap(b, (b.width * s).toInt(), (b.height * s).toInt(), true)
-            if (sc !== b) b.recycle(); b = sc
-        }
-        val deg = try {
-            contentResolver.openInputStream(u)!!.use { ExifInterface(it).rotationDegrees }
-        } catch (e: Exception) { 0 }
-        if (deg != 0) {
-            val m = Matrix(); m.postRotate(deg.toFloat())
-            val r = Bitmap.createBitmap(b, 0, 0, b.width, b.height, m, true)
-            if (r !== b) b.recycle(); b = r
-        }
-        return b
     }
 
     private fun makeZip(uris: List<Uri>) {
