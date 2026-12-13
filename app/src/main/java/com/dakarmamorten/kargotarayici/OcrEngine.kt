@@ -91,8 +91,10 @@ class OcrEngine(ctx: Context) {
             if (!d[start] || seen[start]) continue
             var sp = 0; stack[sp++] = start; seen[start] = true
             var x0 = w; var y0 = h; var x1 = -1; var y1 = -1
+            var compSum = 0.0; var compN = 0
             while (sp > 0) {
                 val i = stack[--sp]; val x = i % w; val y = i / w
+                compSum += prob[i]; compN++
                 if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y
                 if (x > 0 && d[i - 1] && !seen[i - 1]) { seen[i - 1] = true; stack[sp++] = i - 1 }
                 if (x < w - 1 && d[i + 1] && !seen[i + 1]) { seen[i + 1] = true; stack[sp++] = i + 1 }
@@ -102,9 +104,8 @@ class OcrEngine(ctx: Context) {
             x1 += 1; y1 += 1                                   // [x0,x1) aralığı
             val bw = x1 - x0; val bh = y1 - y0
             if (min(bw, bh) < 3) continue
-            var sum = 0.0
-            for (yy in y0 until y1) for (xx in x0 until x1) sum += prob[yy * w + xx]
-            if (sum / (bw * bh) < 0.5) continue
+            // skor = bileşenin kendi piksellerinin ortalaması (eğik satırlar elenmesin)
+            if (compSum / compN < 0.5) continue
             val dd = bw * bh * 1.6f / (2f * (bw + bh))
             val X0 = max(0f, (x0 - dd) * W / w); val X1 = min(W.toFloat(), (x1 + dd) * W / w)
             val Y0 = max(0f, (y0 - dd) * H / h); val Y1 = min(H.toFloat(), (y1 + dd) * H / h)

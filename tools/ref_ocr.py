@@ -24,7 +24,7 @@ def detect(img):
         y0,y1=sl[0].start,sl[0].stop; x0,x1=sl[1].start,sl[1].stop
         bw,bh=x1-x0,y1-y0
         if min(bw,bh)<3: continue
-        sc=p[y0:y1,x0:x1].mean()
+        sc=p[sl][lab[sl]==i+1].mean()
         if sc<0.5: continue
         d=bw*bh*1.6/(2*(bw+bh))
         X0=(x0-d)*W/w; X1=(x1+d)*W/w; Y0=(y0-d)*H/h; Y1=(y1+d)*H/h

@@ -93,7 +93,7 @@ function mkRows(L){
   return R.map(r=>{r.sort((a,b)=>a.x-b.x);return{t:r.map(l=>l.t).join(' '),y:r.reduce((s,l)=>s+l.y,0)/r.length};}).sort((a,b)=>a.y-b.y);
 }
 function cleanName(t){
-  t=t.replace(TELR,'').replace(ALICI,'');
+  t=t.replace(TELR,'').replace(/\b\d{6,}\b/g,' ').replace(/\b(GN|P[OÖ]\s?AT|[UÜ]A\s?AT)\b\s*:?/gi,' ').replace(ALICI,'');
   let n=norm(t).replace(NOISE,' ').split(' ').filter(Boolean);
   if(n.length>1&&n[0].length>=3&&n[0].length<=6&&(/\d/.test(n[0])||ratio(n[0],'alici')>=60))n=n.slice(1);
   return n.join(' ');
@@ -173,6 +173,19 @@ function parseLabel(L){
 }
 function toks(a){return new Set(norm(a).split(' ').filter(x=>x.length>1&&!/^(mah|mh|mahallesi|sok|sk|sokak|cad|cd|caddesi|nolu|no|kat|daire|ortahisar|trabzon|apt|apartmani|sitesi|blok)$/.test(x)));}
 function matchPerson(r){
+  const m=matchPerson1(r);
+  if(m.d||!r.isimOcr)return m;
+  // isme yapışmış fazla kelime olabilir (ör. gönderici adı): baştan/sondan bir kelime atıp tekrar dene
+  const t=r.isimOcr.split(' ');
+  if(t.length>=3){
+    for(const alt of [t.slice(1).join(' '),t.slice(0,-1).join(' ')]){
+      const m2=matchPerson1(Object.assign({},r,{isimOcr:alt}));
+      if(m2.d){r.isimOcr=alt;return m2;}
+    }
+  }
+  return m;
+}
+function matchPerson1(r){
   const nl=r.isimOcr||'';
   if(!REH)return{d:null,how:null};
   if(r.tel){
@@ -209,7 +222,7 @@ function buildRow(res){
     adet:(p.parca&&p.parca[1]>1&&p.parca[1]<20)?p.parca[1]:1,
     kapida:p.kapida,ucretAlici:p.ucretAlici,
     kaynak:how||'yok',
-    foto:res.name||'',metin:p.metin||'',
+    foto:res.name||'',metin:p.metin||'',ham:(res.lines||[]).map(([b,t,c])=>[Math.round(b[0][0]),Math.round(b[0][1]),Math.round(b[2][0]),Math.round(b[2][1]),t,Math.round(c*100)]),rot:res.rot||0,ms:res.ms||0,
     notlar:[]
   };
   if(!row.takip)row.notlar.push('takip no okunamadı');
@@ -280,6 +293,7 @@ function renderPanel(){
   h+='</div>';
   if(ROWS.length)h+=`<div class="ocr-foot">
     <button class="ocr-b ghost" onclick="kargoOcrTemizle()">Listeyi temizle</button>
+    <button class="ocr-b ghost" onclick="kargoOcrRapor()">📤 Rapor</button>
     <button class="ocr-b main" onclick="kargoOcrGonder()">🔍 Eşleştirmeye gönder (${ROWS.length})</button></div>`;
   box.innerHTML=h;
   const fab=document.getElementById('ocr-fab-n');if(fab)fab.textContent=ROWS.length?ROWS.length:'';
@@ -339,6 +353,12 @@ async function rehbereEkle(rows){
   return{yeni,guncel};
 }
 function bugunEklenen(){try{return(JSON.parse(localStorage.getItem('kargo_ocr_rehber_log')||'{}')[bugun()])||0;}catch(e){return 0;}}
+window.kargoOcrRapor=function(){
+  const json=JSON.stringify({surum:'KARGO_OCR_V4',tarih:new Date().toISOString(),satirlar:ROWS});
+  const ad='etiket_okuma_raporu_'+bugun()+'.json';
+  if(window.KargoOCRNative&&typeof window.KargoOCRNative.saveFile==='function'){window.KargoOCRNative.saveFile(ad,'application/json',json);return;}
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([json],{type:'application/json'}));a.download=ad;document.body.appendChild(a);a.click();a.remove();
+};
 window.kargoOcrRehberIndir=async function(){
   await loadRehber(); if(!REH){showGenericAlert('Rehber yüklü değil.');return;}
   const json=JSON.stringify(REH.D);
