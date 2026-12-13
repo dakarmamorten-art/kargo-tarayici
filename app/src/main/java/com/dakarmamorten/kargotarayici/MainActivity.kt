@@ -111,6 +111,30 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Fotoğrafı EXIF yönüne göre düzeltip uzun kenarı en fazla 2000 px olacak şekilde yükler. */
+    private fun loadBitmap(u: Uri, side: Int = MAX_SIDE): Bitmap {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(u)!!.use { BitmapFactory.decodeStream(it, null, o) }
+        var sample = 1
+        while (max(o.outWidth, o.outHeight) / (sample * 2) >= side) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 }
+        var b = contentResolver.openInputStream(u)!!.use { BitmapFactory.decodeStream(it, null, opts) }!!
+        val s = side.toFloat() / max(b.width, b.height)
+        if (s < 1f) {
+            val sc = Bitmap.createScaledBitmap(b, (b.width * s).toInt(), (b.height * s).toInt(), true)
+            if (sc !== b) b.recycle(); b = sc
+        }
+        val deg = try {
+            contentResolver.openInputStream(u)!!.use { ExifInterface(it).rotationDegrees }
+        } catch (e: Exception) { 0 }
+        if (deg != 0) {
+            val m = Matrix(); m.postRotate(deg.toFloat())
+            val r = Bitmap.createBitmap(b, 0, 0, b.width, b.height, m, true)
+            if (r !== b) b.recycle(); b = r
+        }
+        return b
+    }
+
     private fun makeZip(uris: List<Uri>) {
         job?.cancel()
         job = scope.launch {
