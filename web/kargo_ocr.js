@@ -73,7 +73,7 @@ window.kargoOcrRehberYukle=function(){
 
 /* ---------- etiket ayrıştırma ---------- */
 const KEYW=/\b(mah|mahallesi|sok|sokak|sk|cad|caddesi|apt|apartmani|blok|kat|daire|nolu|sitesi|trabzon|ortahisar|tanjant|ltd|sti|sirketi|ticaret|limited|sanayi|tekstil|dhl|ecommerce|toplam|parca|kg|ds|gon|alici|tel|ref|irs|setno|ip|sn|at|po|ua|gn|dk|paket|dosya|koli|mi|ucret|kapida|odemeli|magazacilik|a s|as|elektrik|yazilim|kitap)\b/;
-const ADRK=/(\bmah|\bmh\b|besirli|karsiyaka|\bsok|\bsk\b|\bcad|\bcd\b|nolu|apt|blok|sitesi|evleri)/;
+const ADRK=/(\bmah(\b|\d|alle)|\bmh\b|besirli|karsiyaka|\bsok|\bsk\b|\bcad|\bcd\b|nolu|apt|blok|sitesi|evleri)/;
 const TELR=/Te[l1I]\s*[:：.]?\s*[0-9OIl ]{8,}/;
 const ALICI=/^\s*(a\s*l\s*[il1|!]\s*[cç]\s*[il1|!l]|alici|al10l|ici)\s*[:：]?\s*/i;
 const NOISE=/\b(next\s*musteri|nextmusteri|musteri|ad soy(adi)?)\b/g;
@@ -161,7 +161,7 @@ function parseLabel(L){
   }
   r.isimOcr=ni>=0?cleanName(R[ni].t):'';
   // seçilen satır isim gibi durmuyorsa rehberdeki isimlere en çok benzeyen satırı dene
-  if(REH&&(!plausible(r.isimOcr)||bestName(r.isimOcr).score<80)){
+  if(REH&&!plausible(r.isimOcr)){
     let best=bestName(r.isimOcr).score,bi=-1;
     for(let i=0;i<R.length;i++){
       if(R[i].y>=ytr)break;
@@ -191,7 +191,7 @@ function matchPerson(r){
   // isme yapışmış fazla kelime olabilir (ör. gönderici adı): baştan/sondan bir kelime atıp tekrar dene
   const t=r.isimOcr.split(' ');
   if(t.length>=3){
-    for(const alt of [t.slice(1).join(' '),t.slice(0,-1).join(' ')]){
+    for(const alt of [t.slice(1).join(' '),t.slice(0,-1).join(' '),t[0]+' '+t[t.length-1]]){
       const m2=matchPerson1(Object.assign({},r,{isimOcr:alt}));
       if(m2.d){r.isimOcr=alt;return m2;}
     }
