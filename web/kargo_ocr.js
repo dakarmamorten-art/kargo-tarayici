@@ -44,7 +44,8 @@ function buildRehber(D){
   const names=D.map(d=>norm(d[0])),ns=names.map(n=>n.replace(/ /g,''));
   const byPhone=new Map();
   D.forEach(d=>{const p=String(d[1]||'').replace(/\D/g,'').slice(-10);if(p.length===10){if(!byPhone.has(p))byPhone.set(p,[]);byPhone.get(p).push(d);}});
-  REH={D,names,ns,byPhone};
+  const vocab=new Set();D.forEach(d=>norm(d[2]).split(' ').forEach(t=>{if(t.length>=2&&!/^\d+$/.test(t))vocab.add(t);}));
+  REH={D,names,ns,byPhone,vocab};
 }
 async function loadRehber(){
   if(REH)return REH;
@@ -95,6 +96,7 @@ function mkRows(L){
 function cleanName(t){
   t=t.replace(TELR,'').replace(/\b\d{6,}\b/g,' ').replace(/\b(GN|P[OÖ]\s?AT|[UÜ]A\s?AT)\b\s*:?/gi,' ').replace(ALICI,'');
   let n=norm(t).replace(NOISE,' ').split(' ').filter(Boolean);
+  if(n.length&&/^(gon|gonderen)$/.test(n[0]))n=n.slice(1);
   if(n.length>1&&n[0].length>=3&&n[0].length<=6&&(/\d/.test(n[0])||ratio(n[0],'alici')>=60))n=n.slice(1);
   return n.join(' ');
 }
@@ -122,13 +124,24 @@ function parseLabel(L){
   m=txt.match(/Par[cç]a\s*[:：]?\s*(\d{4})\s*\/\s*(\d{4})/);
   r.parca=m?[parseInt(m[1],10),parseInt(m[2],10)]:null;
   const R=mkRows(L);
-  const ALT=/(\d{9,}|\b(IRS|[İI]RS|REF|IP|Sn|setno)\s*[:;,.]|Yasal Uyar)/i; // barkod altı alanlar
+  const ALT=/(\d{13,}|\b(IRS|[İI]RS|REF|IP|Sn|setno)\s*[:;,.]|Yasal Uyar)/i; // barkod altı alanlar
   const isTr=x=>{const n=norm(x.t).replace(/ /g,'');return /rabzonh/.test(n)||/^\d?trabzon$/.test(n);};
   let trow=R.find(isTr);
   if(!trow){const a=R.find(x=>ALT.test(x.t));if(a)trow=a;}
   const ytr=trow?trow.y:1e9;
   let ni=-1;
-  for(let i=0;i<R.length;i++){if(R[i].y<ytr&&TELR.test(R[i].t)&&cleanName(R[i].t).length>=3){ni=i;break;}}
+  for(let i=0;i<R.length;i++){
+    if(!(R[i].y<ytr&&TELR.test(R[i].t)))continue;
+    if(plausible(cleanName(R[i].t))){ni=i;break;}
+    // Tel satırında isim yok (ör. "Gön Tel:…"): hemen alt/üst satırlara bak
+    for(const j of [i+1,i-1,i+2]){
+      if(j<0||j>=R.length||R[j].y>=ytr)continue;
+      const n=cleanName(R[j].t);
+      if(plausible(n)&&!KEYW.test(n)){ni=j;break;}
+    }
+    if(ni<0&&cleanName(R[i].t).length>=3)ni=i;
+    break;
+  }
   if(ni<0){
     for(let i=0;i<R.length;i++){
       if(R[i].y>=ytr)break;
@@ -210,6 +223,12 @@ function matchPerson1(r){
   }
   return{d:null,how:null};
 }
+function adresKalite(a){ // okunan adresteki kelimelerin ne kadarı gerçek adres kelimesi
+  if(!REH||!a)return 0;
+  const t=norm(a).split(' ').filter(x=>x.length>=2&&!/^\d+$/.test(x));
+  if(!t.length)return 0;
+  return t.filter(x=>REH.vocab.has(x)).length/t.length;
+}
 function titleTr(s){return String(s||'').toLocaleUpperCase('tr-TR');}
 function buildRow(res){
   const p=parseLabel(res.lines||[]);
@@ -218,7 +237,7 @@ function buildRow(res){
     takip:p.takip,
     isim:d?titleTr(d[0]):titleTr(p.isimOcr),
     tel:p.tel||(d&&d[1]?('0'+String(d[1]).replace(/\D/g,'').slice(-10)):''),
-    adres:(p.adresOcr&&p.adresOcr.length>=15&&ADRK.test(norm(p.adresOcr)))?p.adresOcr:(d&&d[2]?d[2]:p.adresOcr),
+    adres:(p.adresOcr&&p.adresOcr.length>=15&&ADRK.test(norm(p.adresOcr))&&(!(d&&d[2])||adresKalite(p.adresOcr)>=0.5))?p.adresOcr:(d&&d[2]?d[2]:p.adresOcr),
     adet:(p.parca&&p.parca[1]>1&&p.parca[1]<20)?p.parca[1]:1,
     kapida:p.kapida,ucretAlici:p.ucretAlici,
     kaynak:how||'yok',
@@ -354,7 +373,8 @@ async function rehbereEkle(rows){
 }
 function bugunEklenen(){try{return(JSON.parse(localStorage.getItem('kargo_ocr_rehber_log')||'{}')[bugun()])||0;}catch(e){return 0;}}
 window.kargoOcrRapor=function(){
-  const json=JSON.stringify({surum:'KARGO_OCR_V4',tarih:new Date().toISOString(),satirlar:ROWS});
+  let apk='?';try{apk=window.KargoOCRNative.version();}catch(e){}
+  const json=JSON.stringify({surum:'KARGO_OCR_V5',apk:apk,tarih:new Date().toISOString(),satirlar:ROWS});
   const ad='etiket_okuma_raporu_'+bugun()+'.json';
   if(window.KargoOCRNative&&typeof window.KargoOCRNative.saveFile==='function'){window.KargoOCRNative.saveFile(ad,'application/json',json);return;}
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([json],{type:'application/json'}));a.download=ad;document.body.appendChild(a);a.click();a.remove();

@@ -19,19 +19,38 @@ def detect(img):
     m=p>0.3
     m=ndimage.binary_dilation(m,structure=np.ones((2,2)))
     lab,n=ndimage.label(m)
+    sx,sy=W/w,H/h
     boxes=[]
     for i,sl in enumerate(ndimage.find_objects(lab)):
         y0,y1=sl[0].start,sl[0].stop; x0,x1=sl[1].start,sl[1].stop
         bw,bh=x1-x0,y1-y0
         if min(bw,bh)<3: continue
-        sc=p[sl][lab[sl]==i+1].mean()
+        cm=lab[sl]==i+1
+        sc=p[sl][cm].mean()
         if sc<0.5: continue
-        d=bw*bh*1.6/(2*(bw+bh))
-        X0=(x0-d)*W/w; X1=(x1+d)*W/w; Y0=(y0-d)*H/h; Y1=(y1+d)*H/h
-        X0=max(0,X0);Y0=max(0,Y0);X1=min(W,X1);Y1=min(H,Y1)
+        # yön: bileşen piksellerinin kovaryansı (orijinal ölçekte)
+        ys,xs=np.nonzero(cm); X=(xs+x0+0.5)*sx; Y=(ys+y0+0.5)*sy
+        cx,cy=X.mean(),Y.mean(); dx,dy=X-cx,Y-cy
+        cxx,cyy,cxy=(dx*dx).mean(),(dy*dy).mean(),(dx*dy).mean()
+        th=0.5*math.atan2(2*cxy,cxx-cyy)
+        u=dx*math.cos(th)+dy*math.sin(th); v=-dx*math.sin(th)+dy*math.cos(th)
+        L=u.max()-u.min()+sx; T=v.max()-v.min()+sy
+        d=L*T*1.6/(2*(L+T))
+        rect=(cx,cy,L+2*d,T+2*d,th)
+        X0=max(0,(x0-d/sx)*sx);X1=min(W,(x1+d/sx)*sx);Y0=max(0,(y0-d/sy)*sy);Y1=min(H,(y1+d/sy)*sy)
         if X1-X0<4 or Y1-Y0<4: continue
-        boxes.append((X0,Y0,X1,Y1))
+        boxes.append((X0,Y0,X1,Y1,rect))
     return boxes
+def crop_line(img,b):
+    X0,Y0,X1,Y1,(cx,cy,rw,rh,th)=b
+    deg=math.degrees(th)
+    if abs(deg)<1.0 or rw<rh*2 or abs(deg)>30:
+        return img.crop((int(X0),int(Y0),int(X1),int(Y1)))
+    R=int(math.hypot(rw,rh)/2)+4
+    sub=img.crop((int(cx-R),int(cy-R),int(cx+R),int(cy+R)))
+    sub=sub.rotate(deg,resample=Image.BILINEAR)   # saat yönü tersine deg kadar: satırı yataylar
+    c=sub.size[0]/2
+    return sub.crop((int(c-rw/2),int(c-rh/2),int(c+rw/2),int(c+rh/2)))
 def prep(crop,H,Wt):
     cw,ch=crop.size; r=cw/ch; rw=min(Wt,int(math.ceil(H*r)))
     a=(to_bgr(crop.resize((max(1,rw),H),Image.BILINEAR))/255.0-0.5)/0.5
@@ -51,8 +70,9 @@ def recog(crop):
     return ''.join(s),(float(np.mean(cf)) if cf else 0.0)
 def ocr_once(img):
     out=[]
-    for (x0,y0,x1,y1) in detect(img):
-        t,c=recog(img.crop((int(x0),int(y0),int(x1),int(y1))))
+    for b in detect(img):
+        x0,y0,x1,y1=b[:4]
+        t,c=recog(crop_line(img,b))
         if c>=0.5 and t.strip(): out.append([[[x0,y0],[x1,y0],[x1,y1],[x0,y1]],t,c])
     return out
 def ocr(img):

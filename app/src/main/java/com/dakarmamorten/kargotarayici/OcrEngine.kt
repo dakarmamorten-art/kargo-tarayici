@@ -39,7 +39,8 @@ class OcrEngine(ctx: Context) {
         chars = listOf("") + keys + listOf(" ")
     }
 
-    data class Box(val x0: Float, val y0: Float, val x1: Float, val y1: Float)
+    data class Box(val x0: Float, val y0: Float, val x1: Float, val y1: Float,
+                   val cx: Float = 0f, val cy: Float = 0f, val rw: Float = 0f, val rh: Float = 0f, val theta: Double = 0.0)
     data class Line(val box: Box, val text: String, val conf: Float)
 
     // ---------- yardımcılar ----------
@@ -92,9 +93,13 @@ class OcrEngine(ctx: Context) {
             var sp = 0; stack[sp++] = start; seen[start] = true
             var x0 = w; var y0 = h; var x1 = -1; var y1 = -1
             var compSum = 0.0; var compN = 0
+            var sX = 0.0; var sY = 0.0; var sXX = 0.0; var sYY = 0.0; var sXY = 0.0
+            val sxf = W.toDouble() / w; val syf = H.toDouble() / h
             while (sp > 0) {
                 val i = stack[--sp]; val x = i % w; val y = i / w
                 compSum += prob[i]; compN++
+                val X = (x + 0.5) * sxf; val Y = (y + 0.5) * syf
+                sX += X; sY += Y; sXX += X * X; sYY += Y * Y; sXY += X * Y
                 if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y
                 if (x > 0 && d[i - 1] && !seen[i - 1]) { seen[i - 1] = true; stack[sp++] = i - 1 }
                 if (x < w - 1 && d[i + 1] && !seen[i + 1]) { seen[i + 1] = true; stack[sp++] = i + 1 }
@@ -106,11 +111,27 @@ class OcrEngine(ctx: Context) {
             if (min(bw, bh) < 3) continue
             // skor = bileşenin kendi piksellerinin ortalaması (eğik satırlar elenmesin)
             if (compSum / compN < 0.5) continue
+            // satırın eğimi: bileşen piksellerinin kovaryansı
+            val mx = sX / compN; val my = sY / compN
+            val cxx = sXX / compN - mx * mx; val cyy = sYY / compN - my * my; val cxy = sXY / compN - mx * my
+            val th = 0.5 * Math.atan2(2 * cxy, cxx - cyy)
+            val ct = Math.cos(th); val st = Math.sin(th)
+            // uzunluk/kalınlık: köşelerin eksenlere izdüşümü yerine bileşen kutusunun döndürülmüş yaklaşık boyu
+            var uMin = Double.MAX_VALUE; var uMax = -Double.MAX_VALUE; var vMin = Double.MAX_VALUE; var vMax = -Double.MAX_VALUE
+            for (yy in y0 until y1) for (xx in x0 until x1) {
+                val ii = yy * w + xx
+                if (!d[ii]) continue
+                val X = (xx + 0.5) * sxf - mx; val Y = (yy + 0.5) * syf - my
+                val u = X * ct + Y * st; val v = -X * st + Y * ct
+                if (u < uMin) uMin = u; if (u > uMax) uMax = u; if (v < vMin) vMin = v; if (v > vMax) vMax = v
+            }
+            val L = uMax - uMin + sxf; val T = vMax - vMin + syf
+            val du = L * T * 1.6 / (2 * (L + T))
             val dd = bw * bh * 1.6f / (2f * (bw + bh))
             val X0 = max(0f, (x0 - dd) * W / w); val X1 = min(W.toFloat(), (x1 + dd) * W / w)
             val Y0 = max(0f, (y0 - dd) * H / h); val Y1 = min(H.toFloat(), (y1 + dd) * H / h)
             if (X1 - X0 < 4 || Y1 - Y0 < 4) continue
-            boxes.add(Box(X0, Y0, X1, Y1))
+            boxes.add(Box(X0, Y0, X1, Y1, mx.toFloat(), my.toFloat(), (L + 2 * du).toFloat(), (T + 2 * du).toFloat(), th))
         }
         return boxes
     }
@@ -160,13 +181,30 @@ class OcrEngine(ctx: Context) {
         return sb.toString() to (if (n > 0) confSum / n else 0f)
     }
 
+    /** Eğik satırı düzleştirip kırpar; eğim küçükse null (düz kırpma kullanılır). */
+    private fun cropLine(img: Bitmap, b: Box): Bitmap? {
+        val deg = Math.toDegrees(b.theta)
+        if (Math.abs(deg) < 1.0 || b.rw < b.rh * 2 || Math.abs(deg) > 30) return null
+        val outW = b.rw.toInt().coerceAtLeast(4); val outH = b.rh.toInt().coerceAtLeast(4)
+        val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val cv = android.graphics.Canvas(out)
+        cv.drawColor(android.graphics.Color.BLACK)
+        val m = Matrix()
+        // satır merkezini çıktının merkezine taşı, -eğim kadar döndür
+        m.postTranslate(-b.cx, -b.cy)
+        m.postRotate((-deg).toFloat())
+        m.postTranslate(outW / 2f, outH / 2f)
+        cv.drawBitmap(img, m, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+        return out
+    }
+
     private fun ocrOnce(img: Bitmap): List<Line> {
         val out = ArrayList<Line>()
         for (b in detect(img)) {
             val x = b.x0.toInt(); val y = b.y0.toInt()
             val cw = (b.x1.toInt() - x).coerceAtMost(img.width - x); val ch = (b.y1.toInt() - y).coerceAtMost(img.height - y)
             if (cw < 2 || ch < 2) continue
-            val crop = Bitmap.createBitmap(img, x, y, cw, ch)
+            val crop = cropLine(img, b) ?: Bitmap.createBitmap(img, x, y, cw, ch)
             val (t, c) = recog(crop)
             if (c >= 0.5f && t.isNotBlank()) out.add(Line(b, t, c))
         }
