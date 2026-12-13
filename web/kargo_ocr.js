@@ -288,7 +288,12 @@ function renderPanel(){
     <div class="ocr-btns">
       <button class="ocr-b" ${nat?'':'disabled'} onclick="kargoOcrGaleri()">🖼️ Galeriden seç</button>
       <button class="ocr-b" ${nat?'':'disabled'} onclick="kargoOcrKamera()">📷 Seri çekim</button>
-    </div>`;
+    </div>
+    ${zipOk()?'<div class="ocr-btns"><button class="ocr-b" onclick="kargoOcrClaudeZip()">🤖 Claude için hazırla (zip)</button></div>':''}`;
+  if(zipState.on)h+=`<div class="ocr-prog"><div class="ocr-bar"><i style="width:${zipState.n?Math.round(100*zipState.i/zipState.n):0}%"></i></div>
+      <span>${zipState.i} / ${zipState.n} küçültüldü</span>
+      <button class="ocr-x" onclick="kargoOcrIptal()">Durdur</button></div>`;
+  else if(zipState.msg)h+=`<div class="ocr-info">${zipState.msg}</div>`;
   if(scanState.on)h+=`<div class="ocr-prog"><div class="ocr-bar"><i style="width:${scanState.n?Math.round(100*scanState.i/scanState.n):0}%"></i></div>
       <span>${scanState.i}${scanState.n?' / '+scanState.n:''} okundu${scanState.ms?' · '+(scanState.ms/1000).toFixed(1)+' sn/foto':''}</span>
       <button class="ocr-x" onclick="kargoOcrIptal()">Durdur</button></div>`;
@@ -330,6 +335,13 @@ async function needRehber(){
 }
 window.kargoOcrGaleri=async function(){if(!(await needRehber()))return;window.KargoOCRNative.pickImages();};
 window.kargoOcrKamera=async function(){if(!(await needRehber()))return;scanState={on:true,i:0,n:0,ms:0};renderPanel();window.KargoOCRNative.camera();};
+let zipState={on:false,i:0,n:0,msg:''};
+function zipOk(){return !!(window.KargoOCRNative&&typeof window.KargoOCRNative.claudeZip==='function');}
+window.kargoOcrClaudeZip=function(){zipState={on:false,i:0,n:0,msg:''};window.KargoOCRNative.claudeZip();};
+window.KargoOCR_onZipStart=function(n){zipState={on:true,i:0,n:Number(n)||0,msg:''};renderPanel();};
+window.KargoOCR_onZipProgress=function(i,n){zipState.on=true;zipState.i=Number(i)||0;zipState.n=Number(n)||0;renderPanel();};
+window.KargoOCR_onZipDone=function(n,mb,yer){zipState.on=false;
+  zipState.msg=Number(n)?('✅ '+n+' fotoğraf zip yapıldı ('+mb+' MB)'+(yer?' · '+yer:'')+'. Açılan menüden Claude\'u seç, sohbette "etiketleri oku" yaz.'):'';renderPanel();};
 window.kargoOcrIptal=function(){try{window.KargoOCRNative.cancel();}catch(e){}};
 
 /* ---------- uygulamadan gelen olaylar ---------- */
@@ -374,7 +386,7 @@ async function rehbereEkle(rows){
 function bugunEklenen(){try{return(JSON.parse(localStorage.getItem('kargo_ocr_rehber_log')||'{}')[bugun()])||0;}catch(e){return 0;}}
 window.kargoOcrRapor=function(){
   let apk='?';try{apk=window.KargoOCRNative.version();}catch(e){}
-  const json=JSON.stringify({surum:'KARGO_OCR_V5',apk:apk,tarih:new Date().toISOString(),satirlar:ROWS});
+  const json=JSON.stringify({surum:'KARGO_OCR_V6',apk:apk,tarih:new Date().toISOString(),satirlar:ROWS});
   const ad='etiket_okuma_raporu_'+bugun()+'.json';
   if(window.KargoOCRNative&&typeof window.KargoOCRNative.saveFile==='function'){window.KargoOCRNative.saveFile(ad,'application/json',json);return;}
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([json],{type:'application/json'}));a.download=ad;document.body.appendChild(a);a.click();a.remove();

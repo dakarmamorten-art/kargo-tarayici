@@ -1,6 +1,11 @@
 package com.dakarmamorten.kargotarayici
 
 import android.annotation.SuppressLint
+import android.content.ContentValues
+import android.content.Intent
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -27,6 +32,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.math.max
 
 class MainActivity : AppCompatActivity() {
@@ -41,9 +51,14 @@ class MainActivity : AppCompatActivity() {
     private var cameraUri: Uri? = null
     private var cameraCount = 0
 
-    // Galeriden çoklu seçim (sistem seçicisi: adet sınırı yok)
-    private val pickImages = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+    // Galeriden çoklu seçim. Belge seçici kullanılıyor: Android'in fotoğraf seçicisindeki 100 adet sınırı yok.
+    private val pickImages = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNullOrEmpty()) js("KargoOCR_onDone", "0") else processUris(uris)
+    }
+
+    // Claude için hazırla: seçilen fotoğrafları 1600 px'e küçültüp tek zip yapar
+    private val pickForZip = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNullOrEmpty()) js("KargoOCR_onZipDone", "0", "0", "''") else makeZip(uris)
     }
 
     // Seri çekim: her fotoğraftan sonra kamera tekrar açılır, geri tuşuyla biter
@@ -111,9 +126,10 @@ class MainActivity : AppCompatActivity() {
 
     inner class Bridge {
         @JavascriptInterface fun version(): String = BuildConfigInfo.version(this@MainActivity)
-        @JavascriptInterface fun pickImages() { runOnUiThread { cancelled = false; pickImages.launch("image/*") } }
+        @JavascriptInterface fun pickImages() { runOnUiThread { cancelled = false; pickImages.launch(arrayOf("image/*")) } }
         @JavascriptInterface fun camera() { runOnUiThread { cancelled = false; cameraCount = 0; launchCamera() } }
         @JavascriptInterface fun cancel() { cancelled = true }
+        @JavascriptInterface fun claudeZip() { runOnUiThread { cancelled = false; pickForZip.launch(arrayOf("image/*")) } }
         @JavascriptInterface fun saveFile(name: String, mime: String, content: String) {
             runOnUiThread { pendingSave = content; saveDoc.launch(name) }
         }
@@ -160,14 +176,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Fotoğrafı EXIF yönüne göre düzeltip uzun kenarı en fazla 2000 px olacak şekilde yükler. */
-    private fun loadBitmap(u: Uri): Bitmap {
+    private fun loadBitmap(u: Uri, side: Int = MAX_SIDE): Bitmap {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         contentResolver.openInputStream(u)!!.use { BitmapFactory.decodeStream(it, null, o) }
         var sample = 1
-        while (max(o.outWidth, o.outHeight) / (sample * 2) >= MAX_SIDE) sample *= 2
+        while (max(o.outWidth, o.outHeight) / (sample * 2) >= side) sample *= 2
         val opts = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 }
         var b = contentResolver.openInputStream(u)!!.use { BitmapFactory.decodeStream(it, null, opts) }!!
-        val s = MAX_SIDE.toFloat() / max(b.width, b.height)
+        val s = side.toFloat() / max(b.width, b.height)
         if (s < 1f) {
             val sc = Bitmap.createScaledBitmap(b, (b.width * s).toInt(), (b.height * s).toInt(), true)
             if (sc !== b) b.recycle(); b = sc
@@ -183,6 +199,58 @@ class MainActivity : AppCompatActivity() {
         return b
     }
 
+    private fun makeZip(uris: List<Uri>) {
+        job?.cancel()
+        job = scope.launch {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            js("KargoOCR_onZipStart", uris.size.toString())
+            val ad = "etiketler_" + SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date()) + ".zip"
+            val dir = File(cacheDir, "zip").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+            val out = File(dir, ad)
+            var n = 0
+            withContext(Dispatchers.Default) {
+                ZipOutputStream(out.outputStream().buffered()).use { zip ->
+                    for ((i, u) in uris.withIndex()) {
+                        if (cancelled) break
+                        try {
+                            val b = loadBitmap(u, ZIP_SIDE)
+                            zip.putNextEntry(ZipEntry("etiket_%03d.jpg".format(i + 1)))
+                            b.compress(Bitmap.CompressFormat.JPEG, 80, zip)
+                            zip.closeEntry(); b.recycle(); n++
+                        } catch (e: Throwable) { /* okunamayan dosyayı atla */ }
+                        js("KargoOCR_onZipProgress", (i + 1).toString(), uris.size.toString())
+                    }
+                }
+            }
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (cancelled || n == 0) { out.delete(); js("KargoOCR_onZipDone", "0", "0", "''"); return@launch }
+            val mb = "%.1f".format(Locale.US, out.length() / 1e6)
+            val indirilen = withContext(Dispatchers.IO) { copyToDownloads(out) }
+            js("KargoOCR_onZipDone", n.toString(), mb, JSONObject.quote(if (indirilen) "İndirilenler/$ad" else ad))
+            val u = FileProvider.getUriForFile(this@MainActivity, "$packageName.files", out)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "application/zip"
+                putExtra(Intent.EXTRA_STREAM, u)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(send, "Zip'i Claude'a gönder"))
+        }
+    }
+
+    /** Android 10+ için zip'in bir kopyasını İndirilenler klasörüne koyar. */
+    private fun copyToDownloads(f: File): Boolean = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val v = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, f.name)
+                put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+            }
+            val u = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)!!
+            contentResolver.openOutputStream(u)!!.use { o -> f.inputStream().use { it.copyTo(o) } }
+            true
+        } else false
+    } catch (e: Exception) { false }
+
     private fun js(fn: String, vararg args: String) {
         val call = "window.$fn && window.$fn(${args.joinToString(",")})"
         runOnUiThread { web.evaluateJavascript(call, null) }
@@ -194,6 +262,7 @@ class MainActivity : AppCompatActivity() {
     companion object {
         const val URL = "https://finaltest.dakarmamorten.workers.dev/"
         const val MAX_SIDE = 2000
+        const val ZIP_SIDE = 1600
     }
 }
 
