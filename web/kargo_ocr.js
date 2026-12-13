@@ -72,13 +72,20 @@ window.kargoOcrRehberYukle=function(){
 
 /* ---------- etiket ayrıştırma ---------- */
 const KEYW=/\b(mah|mahallesi|sok|sokak|sk|cad|caddesi|apt|apartmani|blok|kat|daire|nolu|sitesi|trabzon|ortahisar|tanjant|ltd|sti|sirketi|ticaret|limited|sanayi|tekstil|dhl|ecommerce|toplam|parca|kg|ds|gon|alici|tel|ref|irs|setno|ip|sn|at|po|ua|gn|dk|paket|dosya|koli|mi|ucret|kapida|odemeli|magazacilik|a s|as|elektrik|yazilim|kitap)\b/;
-const ADRK=/\b(mah|mh|mahallesi|besirli|karsiyaka|sok|sokak|sk|cad|caddesi|nolu)\b/;
+const ADRK=/(\bmah|\bmh\b|besirli|karsiyaka|\bsok|\bsk\b|\bcad|\bcd\b|nolu|apt|blok|sitesi|evleri)/;
 const TELR=/Te[l1I]\s*[:：.]?\s*[0-9OIl ]{8,}/;
 const ALICI=/^\s*(a\s*l\s*[il1|!]\s*[cç]\s*[il1|!l]|alici|al10l|ici)\s*[:：]?\s*/i;
 const NOISE=/\b(next\s*musteri|nextmusteri|musteri|ad soy(adi)?)\b/g;
 const JUNK=/\b(teslimat|yapilamaz|kimlik|ibraz|zorunludur|ortahisar|trabzon|kargo|gon|paket|ucret|alici|yonetme|durumlarda|atalar|arena)\b/;
 function fixd(s){return s.replace(/[Oo]/g,'0').replace(/[Il]/g,'1').replace(/S/g,'5').replace(/B/g,'8');}
+function flipIfUpsideDown(L){
+  const yOf=re=>{const l=L.find(l=>re.test(l[1]));return l?(l[0][0][1]+l[0][2][1])/2:null;};
+  const yTop=yOf(/TANJANT|DK-?\s?4/i),yBot=yOf(/R?ABZON\s*H/i);
+  if(yTop!=null&&yBot!=null&&yBot<yTop)return L.map(([b,t,s])=>[b.map(p=>[-p[0],-p[1]]),t,s]);
+  return L;
+}
 function mkRows(L){
+  L=flipIfUpsideDown(L);
   const ls=L.map(([b,t,s])=>{const xs=b.map(p=>p[0]),ys=b.map(p=>p[1]);return{t,s,x:Math.min(...xs),x2:Math.max(...xs),y:(ys[0]+ys[1]+ys[2]+ys[3])/4,h:Math.abs(b[3][1]-b[0][1])+1};})
     .sort((a,b)=>a.y-b.y||a.x-b.x);
   const R=[];
@@ -88,7 +95,7 @@ function mkRows(L){
 function cleanName(t){
   t=t.replace(TELR,'').replace(ALICI,'');
   let n=norm(t).replace(NOISE,' ').split(' ').filter(Boolean);
-  if(n.length&&n[0].length>=4&&n[0].length<=6&&ratio(n[0],'alici')>=60)n=n.slice(1);
+  if(n.length>1&&n[0].length>=3&&n[0].length<=6&&(/\d/.test(n[0])||ratio(n[0],'alici')>=60))n=n.slice(1);
   return n.join(' ');
 }
 function plausible(n){const t=n.split(' ');return t.length>=2&&t.length<=4&&t.every(x=>x.length>=2&&/^[a-z]+$/.test(x))&&!JUNK.test(n);}
@@ -115,7 +122,11 @@ function parseLabel(L){
   m=txt.match(/Par[cç]a\s*[:：]?\s*(\d{4})\s*\/\s*(\d{4})/);
   r.parca=m?[parseInt(m[1],10),parseInt(m[2],10)]:null;
   const R=mkRows(L);
-  const trow=R.find(x=>/R?ABZON\s*H/.test(x.t));const ytr=trow?trow.y:1e9;
+  const ALT=/(\d{9,}|\b(IRS|[İI]RS|REF|IP|Sn|setno)\s*[:;,.]|Yasal Uyar)/i; // barkod altı alanlar
+  const isTr=x=>{const n=norm(x.t).replace(/ /g,'');return /rabzonh/.test(n)||/^\d?trabzon$/.test(n);};
+  let trow=R.find(isTr);
+  if(!trow){const a=R.find(x=>ALT.test(x.t));if(a)trow=a;}
+  const ytr=trow?trow.y:1e9;
   let ni=-1;
   for(let i=0;i<R.length;i++){if(R[i].y<ytr&&TELR.test(R[i].t)&&cleanName(R[i].t).length>=3){ni=i;break;}}
   if(ni<0){
@@ -149,7 +160,7 @@ function parseLabel(L){
   const adr=[];
   if(ni>=0){
     for(const x of R.slice(ni+1)){
-      if(x.y>=ytr||/TRABZON\s*H/.test(x.t))break;
+      if(x.y>=ytr||isTr(x)||ALT.test(x.t))break;
       adr.push(x.t.replace(ALICI,'').replace(/\b(REF|IRS|GN|Gon|PO AT|UA AT|DK-?\d)\b.*$/,''));
     }
   }
@@ -194,7 +205,7 @@ function buildRow(res){
     takip:p.takip,
     isim:d?titleTr(d[0]):titleTr(p.isimOcr),
     tel:p.tel||(d&&d[1]?('0'+String(d[1]).replace(/\D/g,'').slice(-10)):''),
-    adres:(p.adresOcr&&p.adresOcr.length>=15)?p.adresOcr:(d?d[2]:p.adresOcr),
+    adres:(p.adresOcr&&p.adresOcr.length>=15&&ADRK.test(norm(p.adresOcr)))?p.adresOcr:(d&&d[2]?d[2]:p.adresOcr),
     adet:(p.parca&&p.parca[1]>1&&p.parca[1]<20)?p.parca[1]:1,
     kapida:p.kapida,ucretAlici:p.ucretAlici,
     kaynak:how||'yok',
@@ -205,10 +216,12 @@ function buildRow(res){
   if(!d)row.notlar.push('rehberde bulunamadı');
   if(how==='tel-farkli-isim')row.notlar.push('telefon rehberde başka isimle kayıtlı');
   if(!row.tel)row.notlar.push('telefon yok');
+  if(!row.adres||!ADRK.test(norm(row.adres)))row.notlar.push('adres okunamadı');
+  else if(d&&row.adres===d[2]&&row.adres!==p.adresOcr)row.notlar.push('adres rehberden');
   if(p.parca&&p.parca[1]>1)row.notlar.push('parça '+p.parca[0]+'/'+p.parca[1]);
   const isimOk=!!d||plausible(norm(row.isim));
   if(!isimOk)row.notlar.unshift('isim okunamadı');
-  row.durum=!isimOk?'kirmizi':(row.notlar.filter(n=>!/^parça/.test(n)).length?'sari':'yesil');
+  row.durum=!isimOk?'kirmizi':(row.notlar.filter(n=>!/^(parça|adres rehberden)/.test(n)).length?'sari':'yesil');
   return row;
 }
 
