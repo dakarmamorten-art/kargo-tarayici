@@ -92,6 +92,8 @@ class MainActivity : AppCompatActivity() {
                 try {
                     val i = if (sc == "intent") Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME) else Intent(Intent.ACTION_VIEW, u)
                     if (sc == "intent") i.addCategory(Intent.CATEGORY_BROWSABLE)
+                    // Arama/harita kendi görevinde açılsın: uygulamaya dönünce arama ekranı değil site görünür
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     startActivity(i)
                 } catch (e: Exception) {
                     if (sc == "intent") {
