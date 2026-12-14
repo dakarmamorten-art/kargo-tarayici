@@ -83,7 +83,25 @@ class MainActivity : AppCompatActivity() {
             mediaPlaybackRequiresUserGesture = false
             cacheMode = WebSettings.LOAD_DEFAULT
         }
-        web.webViewClient = WebViewClient()
+        web.webViewClient = object : WebViewClient() {
+            // tel:, sms:, whatsapp:, geo:, intent: vb. bağlantıları WebView'de değil telefonun uygulamalarında aç
+            override fun shouldOverrideUrlLoading(view: WebView?, req: android.webkit.WebResourceRequest?): Boolean {
+                val u = req?.url ?: return false
+                val sc = (u.scheme ?: "").lowercase()
+                if (sc == "http" || sc == "https" || sc == "about" || sc == "data" || sc == "blob" || sc == "javascript") return false
+                try {
+                    val i = if (sc == "intent") Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME) else Intent(Intent.ACTION_VIEW, u)
+                    if (sc == "intent") i.addCategory(Intent.CATEGORY_BROWSABLE)
+                    startActivity(i)
+                } catch (e: Exception) {
+                    if (sc == "intent") {
+                        val fb = try { Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME).getStringExtra("browser_fallback_url") } catch (x: Exception) { null }
+                        if (fb != null) view?.loadUrl(fb) else Toast.makeText(this@MainActivity, "Açacak uygulama bulunamadı", Toast.LENGTH_SHORT).show()
+                    } else Toast.makeText(this@MainActivity, "Açacak uygulama bulunamadı", Toast.LENGTH_SHORT).show()
+                }
+                return true
+            }
+        }
         web.webChromeClient = object : WebChromeClient() {
             override fun onShowFileChooser(view: WebView?, cb: ValueCallback<Array<Uri>>?, params: FileChooserParams?): Boolean {
                 fileCallback?.onReceiveValue(null)
