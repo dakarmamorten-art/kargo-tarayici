@@ -48,6 +48,14 @@ class MainActivity : AppCompatActivity() {
 
     private var fileCallback: ValueCallback<Array<Uri>>? = null
 
+    private var geoOrigin: String? = null
+    private var geoCallback: android.webkit.GeolocationPermissions.Callback? = null
+    private val locPerm = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
+        val ok = r.values.any { it }
+        geoCallback?.invoke(geoOrigin, ok, false); geoCallback = null; geoOrigin = null
+        if (!ok) Toast.makeText(this, "Konum izni verilmedi; rota çizgisi gösterilemez", Toast.LENGTH_LONG).show()
+    }
+
     // Claude için hazırla: seçilen fotoğrafları 1600 px'e küçültüp tek zip yapar
     private val pickForZip = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNullOrEmpty()) js("KargoOCR_onZipDone", "0", "0", "''") else makeZip(uris)
@@ -82,6 +90,7 @@ class MainActivity : AppCompatActivity() {
             allowFileAccess = true
             mediaPlaybackRequiresUserGesture = false
             cacheMode = WebSettings.LOAD_DEFAULT
+            setGeolocationEnabled(true)
         }
         web.webViewClient = object : WebViewClient() {
             // tel:, sms:, whatsapp:, geo:, intent: vb. bağlantıları WebView'de değil telefonun uygulamalarında aç
@@ -105,6 +114,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
         web.webChromeClient = object : WebChromeClient() {
+            // Sitedeki konum (rota haritası, "beni takip et") için Android konum izni
+            override fun onGeolocationPermissionsShowPrompt(origin: String?, cb: android.webkit.GeolocationPermissions.Callback?) {
+                val izinli = androidx.core.content.ContextCompat.checkSelfPermission(this@MainActivity,
+                    android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (izinli) cb?.invoke(origin, true, false)
+                else { geoOrigin = origin; geoCallback = cb
+                    locPerm.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION)) }
+            }
             override fun onShowFileChooser(view: WebView?, cb: ValueCallback<Array<Uri>>?, params: FileChooserParams?): Boolean {
                 fileCallback?.onReceiveValue(null)
                 fileCallback = cb
