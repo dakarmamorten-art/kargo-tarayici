@@ -63,7 +63,7 @@ class MainActivity : AppCompatActivity() {
 
     // Siteden dosya kaydetme (rehber yedeği vb.)
     private var pendingSave: String? = null
-    private val saveDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+    private fun writePending(uri: android.net.Uri?) {
         val data = pendingSave; pendingSave = null
         if (uri != null && data != null) {
             try {
@@ -72,6 +72,9 @@ class MainActivity : AppCompatActivity() {
             } catch (e: Exception) { Toast.makeText(this, "Kaydedilemedi: ${e.message}", Toast.LENGTH_LONG).show() }
         }
     }
+    // Android, seçilen türe göre dosya uzantısı ekler: JSON için .json, HTML için .html
+    private val saveDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { writePending(it) }
+    private val saveHtml = registerForActivityResult(ActivityResultContracts.CreateDocument("text/html")) { writePending(it) }
 
     // Sitedeki <input type=file> alanları (SQLite, corrections, rehber yükleme) için
     private val fileChooser = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
@@ -144,7 +147,7 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface fun cancel() { cancelled = true }
         @JavascriptInterface fun claudeZip() { runOnUiThread { cancelled = false; pickForZip.launch(arrayOf("image/*")) } }
         @JavascriptInterface fun saveFile(name: String, mime: String, content: String) {
-            runOnUiThread { pendingSave = content; saveDoc.launch(name) }
+            runOnUiThread { pendingSave = content; if (mime.startsWith("text/html")) saveHtml.launch(name) else saveDoc.launch(name) }
         }
     }
 
